@@ -162,6 +162,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="./supabase-config.js"></script>
   <script src="./cloud-sync.js"></script>
+  <script src="./original-papers.js"></script>
   <script>
     const STD = ["a) 1、2及3", "b) 1、2及4", "c) 2、3及4", "d) 1、3及4", "e) 以上皆是"];
     const STAGES = ["a) 1、2及3", "b) 2、3及4", "c) 1、3及4", "d) 1、2及5", "e) 3、4及5"];
@@ -455,6 +456,7 @@
       20: { name: "7", storage: "mso_exam_cn_series2_paper7", questions: PAPER7 },
     };
 
+    Object.entries(window.MSO_ORIGINAL_PAPERS || {}).forEach(([letter, qs], i) => { PAPERS[21+i] = {name: "Set "+letter, storage: "mso_original_cn_"+letter, questions: qs, original: true}; });
     const savedPaperId = Number(localStorage.getItem("mso_exam_active_paper"));
     let paperId = Object.hasOwn(PAPERS, savedPaperId) ? savedPaperId : FIRST_PAPER_ID;
 
@@ -508,6 +510,7 @@
     }
 
     function choicesOf(q) {
+      if (q.original) return Array.from({length:15}, (_,i)=>[1,2,3,4].filter(n=>(i+1)&(1<<(n-1))).join("、"));
       if (q.options) return q.options;
       return q.variant === "stages" ? STAGES : (q.variant === "official-long" ? LONG_STD : STD);
     }
@@ -529,7 +532,7 @@
     function updateHeader() {
       document.getElementById("title").textContent = `MSO 能力评核 · ${PAPERS[paperId].name}`;
       document.getElementById("subtitle").textContent =
-        "35题 · 7个单元 · 组合选择题 · 自动保存，登录后跨设备同步";
+        PAPERS[paperId].original ? "原版模拟测试 · 35题 · 75分钟 · 多选题 · 自动保存" : "35题 · 7个单元 · 组合选择题 · 自动保存，登录后跨设备同步";
 
       const n = answeredCount();
       document.getElementById("sAnswered").textContent = `${n}/35`;
@@ -577,13 +580,14 @@
     function renderPaperTabs() {
       const el = document.getElementById("paperTabs");
       el.innerHTML = "";
-      Array.from({ length: 20 }, (_, i) => i + 1).forEach(id => {
+      Object.keys(PAPERS).map(Number).forEach(id => {
         if (!PAPERS[id]) return;
         const b = document.createElement("button");
         b.className = "chip" + (paperId === id ? " on" : "");
         b.textContent = PAPERS[id].name;
         b.onclick = () => {
           paperId = id;
+          wrongBookView = false;
           state = loadState();
           saveState(false);
           render();
@@ -614,7 +618,7 @@
     let wrongBookView = false;
     function getAllWrongBook() {
       const all = [];
-      Array.from({ length: 20 }, (_, i) => i + 1).forEach(id => {
+      Object.keys(PAPERS).map(Number).forEach(id => {
         if (!PAPERS[id]) return;
         try {
           const raw = localStorage.getItem(PAPERS[id].storage), saved = raw ? JSON.parse(raw) : null;
@@ -652,8 +656,12 @@
         const meta=document.createElement("div"); meta.className="wrongbook-meta";
         meta.textContent=source.name+" · 第"+q.id+"题 · 单元"+q.module+" · 已练习"+(item.attempts||1)+"次"; card.appendChild(meta);
         const title=document.createElement("div"), strong=document.createElement("b"); strong.textContent=q.stem; title.appendChild(strong); card.appendChild(title);
-        q.items.forEach((text,index)=>{const line=document.createElement("div");line.className="items";line.textContent=(index+1)+". "+text;card.appendChild(line);});
-        choicesOf(q).forEach((label,index)=>{
+        if(!q.original) q.items.forEach((text,index)=>{const line=document.createElement("div");line.className="items";line.textContent=(index+1)+". "+text;card.appendChild(line);});
+        if(q.original){
+          let mask=0; const buttons=[];
+          q.items.forEach((label,i)=>{const b=document.createElement("button");b.type="button";b.className="choice";b.textContent="☐ "+(i+1)+". "+label; b.onclick=()=>{mask^=1<<i; b.textContent=((mask&(1<<i))?"☑ ":"☐ ")+(i+1)+". "+label;b.classList.toggle("active",!!(mask&(1<<i)));check.disabled=!mask;};buttons.push(b);card.appendChild(b);});
+          const check=document.createElement("button");check.type="button";check.textContent="确认答案";check.disabled=true;check.onclick=()=>{const raw=localStorage.getItem(source.storage),saved=raw?JSON.parse(raw):{},list=Array.isArray(saved.wrongBook)?saved.wrongBook:[];const target=list.find(entry=>entry.paperId===item.paperId&&entry.questionId===item.questionId);if(!target)return;if(mask-1===q.answer){saved.wrongBook=list.filter(entry=>entry!==target);showToastMessage("答对了，已从错题本移除");}else{target.selectedAnswer=mask-1;target.attempts=Number(target.attempts||1)+1;target.lastAttemptAt=new Date().toISOString();showToastMessage("再想一想，答案还不正确");}savePaperWrongBook(item.paperId,saved);render();};card.appendChild(check);
+        } else choicesOf(q).forEach((label,index)=>{
           const choice=document.createElement("button");choice.type="button";choice.className="choice";choice.textContent=label;
           if(item.selectedAnswer===index)choice.classList.add("wrong");
           choice.onclick=()=>{
@@ -697,7 +705,7 @@
           lastMod = q.module;
           const h = document.createElement("div");
           h.className = "mod-title";
-          h.textContent = MODULES[q.module - 1];
+          h.textContent = q.original ? "Part "+q.module : MODULES[q.module - 1];
           paper.appendChild(h);
         }
         const selected = state.answers[String(q.id)];
@@ -706,13 +714,13 @@
         const head = document.createElement("div");
         head.className = "q-head";
         const title = document.createElement("div");
-        title.innerHTML = `<b>${q.id}. ${q.stem}</b>`;
+        const strong = document.createElement("b"); strong.textContent = (PAPERS[paperId].original ? PAPERS[paperId].name.slice(-1) : "") + q.id + ". " + q.stem; title.appendChild(strong);
         const pill = document.createElement("span");
         pill.className = "pill";
         if (state.submitted && selected != null) {
           const ok = selected === q.answer;
           pill.className = "pill " + (ok ? "ok" : "bad");
-          pill.textContent = ok ? "正确" : `答案 ${KEYS[q.answer]}`;
+          pill.textContent = ok ? "正确" : `答案 ${q.original ? choicesOf(q)[q.answer] : KEYS[q.answer]}`;
         } else if (selected != null) {
           pill.className = "pill saved";
           pill.textContent = "已保存";
@@ -726,9 +734,17 @@
         const items = document.createElement("div");
         items.className = "items";
         items.innerHTML = q.items.map((it, i) => `${i + 1}. ${it}`).join("<br>");
-        card.appendChild(items);
+        if (!q.original) card.appendChild(items);
 
-        choicesOf(q).forEach((label, idx) => {
+        if(q.original) {
+          const mask = selected == null ? 0 : selected+1;
+          q.items.forEach((label,i)=>{
+            const bit=1<<i, btn=document.createElement("button"); btn.type="button"; btn.className="choice"; btn.style.textAlign="left"; btn.textContent=((mask&bit)?"☑ ":"☐ ")+(i+1)+". "+label; btn.setAttribute("aria-pressed",String(!!(mask&bit)));
+            if(mask&bit) btn.classList.add("active");
+            if(state.submitted){if((q.answer+1)&bit) btn.classList.add("correct"); else if(mask&bit) btn.classList.add("wrong");} else btn.onclick=()=>{const next=mask^bit; state.answers[String(q.id)]=next?next-1:null; saveState(true); render();};
+            card.appendChild(btn);
+          });
+        } else choicesOf(q).forEach((label, idx) => {
           const btn = document.createElement("button");
           btn.className = "choice";
           btn.type = "button";
@@ -799,7 +815,7 @@
       storageKey: (id) => PAPERS[id]?.storage,
       getActivePaper: () => paperId,
       questions: (id) => PAPERS[id]?.questions,
-      paperName: (id) => `新版 ${PAPERS[id].name}`,
+      paperName: (id) => PAPERS[id].original ? PAPERS[id].name : `新版 ${PAPERS[id].name}`,
       applyState: (id, cloudState) => {
         if (PAPERS[id] && cloudState) localStorage.setItem(PAPERS[id].storage, JSON.stringify(cloudState));
         else if (PAPERS[id]) localStorage.removeItem(PAPERS[id].storage);

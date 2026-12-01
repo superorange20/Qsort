@@ -39,7 +39,7 @@
     const { error } = await client.from("exam_states").upsert({
       user_id: user.id, paper_id: paperId, state, updated_at: new Date().toISOString()
     }, { onConflict: "user_id,paper_id" });
-    if (error) status("云端保存失败：" + error.message, "error");
+    if (error) status(paperId > 20 && error.code === "23514" ? "原卷进度已保存本机；云端需先扩展试卷编号至25。" : "云端保存失败：" + error.message, "error");
     else status("已同步至云端 · " + user.email, "ok");
   }
 
@@ -93,7 +93,7 @@
   async function syncFromCloud() {
     if (!client || !user || syncing) return;
     syncing = true;
-    status("正在同步最多二十套试卷的数据…");
+    status("正在同步试卷数据…");
     try {
       const { data, error } = await client.from("exam_states")
         .select("paper_id,state,updated_at").eq("user_id", user.id);
@@ -102,7 +102,7 @@
       const ownerKey = "mso_cloud_owner_user_id";
       const previousOwner = localStorage.getItem(ownerKey);
       const mayMigrateLocal = !previousOwner || previousOwner === user.id;
-      for (let id = 1; id <= 20; id++) {
+      for (let id = 1; id <= 25; id++) {
         if (!opts.questions(id) || !opts.storageKey(id)) continue;
         const key = opts.storageKey(id);
         const localRaw = localStorage.getItem(key);
@@ -115,6 +115,7 @@
           const { error: writeError } = await client.from("exam_states").upsert({
             user_id: user.id, paper_id: id, state: localState, updated_at: new Date().toISOString()
           }, { onConflict: "user_id,paper_id" });
+          if (writeError && id > 20 && writeError.code === "23514") continue;
           if (writeError) throw writeError;
           if (localState.submitted) {
             await saveHistory(id, localState, "legacy-paper-" + id);
